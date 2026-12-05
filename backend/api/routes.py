@@ -2,10 +2,23 @@
 import logging
 from typing import List
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
+from fastapi import (
+    APIRouter,
+    Depends,
+    File,
+    Form,
+    HTTPException,
+    Request,
+    UploadFile,
+)
 from fastapi.responses import Response
 
 from backend.api.auth import get_current_user
+from backend.core.config import (
+    SPACY_MODEL_PRIMARY,
+    SPACY_MODEL_SECONDARY,
+    SENTENCE_TRANSFORMER_MODEL,
+)
 from backend.models.schemas import (
     AnalysisResponse,
     ComponentScores,
@@ -27,8 +40,46 @@ async def analyze_resume(
 ):
     warnings: List[str] = []
 
-    nlp = request.app.state.nlp
-    embedder = request.app.state.embedder
+    # Load AI models only when resume analysis is requested
+    try:
+        if request.app.state.nlp is None:
+            import spacy
+
+            logger.info(f"Loading spaCy model: {SPACY_MODEL_PRIMARY}")
+
+            try:
+                request.app.state.nlp = spacy.load(SPACY_MODEL_PRIMARY)
+            except OSError:
+                logger.warning(
+                    f"{SPACY_MODEL_PRIMARY} not found. "
+                    f"Loading fallback: {SPACY_MODEL_SECONDARY}"
+                )
+                request.app.state.nlp = spacy.load(SPACY_MODEL_SECONDARY)
+
+            logger.info("spaCy model loaded successfully.")
+
+        if request.app.state.embedder is None:
+            from sentence_transformers import SentenceTransformer
+
+            logger.info(
+                f"Loading SentenceTransformer: {SENTENCE_TRANSFORMER_MODEL}"
+            )
+
+            request.app.state.embedder = SentenceTransformer(
+                SENTENCE_TRANSFORMER_MODEL
+            )
+
+            logger.info("SentenceTransformer loaded successfully.")
+
+        nlp = request.app.state.nlp
+        embedder = request.app.state.embedder
+
+    except Exception as exc:
+        logger.exception("AI model loading failed")
+        raise HTTPException(
+            status_code=503,
+            detail=f"AI models could not be loaded: {exc}",
+        )
 
     # Parse uploaded resume
     try:
@@ -62,7 +113,7 @@ async def analyze_resume(
         )
 
     except Exception as exc:
-        logger.error(f"Full analysis pipeline failed: {exc}")
+        logger.exception("Full analysis pipeline failed")
         raise HTTPException(
             status_code=500,
             detail=f"Analysis pipeline failed: {exc}",
@@ -166,7 +217,7 @@ async def analyze_resume(
         )
 
     except Exception as exc:
-        logger.error(f"Response validation failed: {exc}")
+        logger.exception("Response validation failed")
         raise HTTPException(
             status_code=500,
             detail=f"Could not build analysis response: {exc}",
@@ -269,7 +320,7 @@ async def generate_pdf(
         )
 
     except Exception as exc:
-        logger.error(f"Failed to generate PDF: {exc}")
+        logger.exception("Failed to generate PDF")
         raise HTTPException(
             status_code=500,
             detail=f"Failed to generate PDF: {exc}",
@@ -320,12 +371,13 @@ async def generate_history_pdf(
         raise
 
     except Exception as exc:
-        logger.error(f"Failed to generate history PDF: {exc}")
+        logger.exception("Failed to generate history PDF")
         raise HTTPException(
             status_code=500,
             detail=f"Failed to generate PDF: {exc}",
         )
 
+
 @router.post("/generate-resume/docx")
 async def generate_resume_docx(
     data: dict,
@@ -346,14 +398,19 @@ async def generate_resume_docx(
 
         return Response(
             content=docx_bytes,
-            media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+            media_type=(
+                "application/vnd.openxmlformats-officedocument."
+                "wordprocessingml.document"
+            ),
             headers={
-                "Content-Disposition": "attachment; filename=ats_friendly_resume.docx"
+                "Content-Disposition": (
+                    "attachment; filename=ats_friendly_resume.docx"
+                )
             },
         )
 
     except Exception as exc:
-        logger.error(f"Resume DOCX generation failed: {exc}")
+        logger.exception("Resume DOCX generation failed")
         raise HTTPException(
             status_code=500,
             detail=f"Failed to generate resume DOCX: {exc}",
@@ -382,214 +439,14 @@ async def generate_resume_pdf(
             content=pdf_bytes,
             media_type="application/pdf",
             headers={
-                "Content-Disposition": "attachment; filename=ats_friendly_resume.pdf"
+                "Content-Disposition": (
+                    "attachment; filename=ats_friendly_resume.pdf"
+                )
             },
         )
 
     except Exception as exc:
-        logger.error(f"Resume PDF generation failed: {exc}")
-        raise HTTPException(
-            status_code=500,
-            detail=f"Failed to generate resume PDF: {exc}",
-        )
-
-@router.post("/generate-resume/docx")
-async def generate_resume_docx(
-    data: dict,
-    user_id: str = Depends(get_current_user),
-):
-    from backend.services.resume_generator import generate_resume_docx
-
-    parsed_resume = data.get("parsed_resume")
-
-    if not isinstance(parsed_resume, dict) or not parsed_resume:
-        raise HTTPException(
-            status_code=422,
-            detail="Parsed resume data is missing.",
-        )
-
-    try:
-        docx_bytes = generate_resume_docx(parsed_resume)
-
-        return Response(
-            content=docx_bytes,
-            media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-            headers={
-                "Content-Disposition": "attachment; filename=ats_friendly_resume.docx"
-            },
-        )
-
-    except Exception as exc:
-        logger.error(f"Resume DOCX generation failed: {exc}")
-        raise HTTPException(
-            status_code=500,
-            detail=f"Failed to generate resume DOCX: {exc}",
-        )
-
-
-@router.post("/generate-resume/pdf")
-async def generate_resume_pdf(
-    data: dict,
-    user_id: str = Depends(get_current_user),
-):
-    from backend.services.resume_generator import generate_resume_pdf
-
-    parsed_resume = data.get("parsed_resume")
-
-    if not isinstance(parsed_resume, dict) or not parsed_resume:
-        raise HTTPException(
-            status_code=422,
-            detail="Parsed resume data is missing.",
-        )
-
-    try:
-        pdf_bytes = generate_resume_pdf(parsed_resume)
-
-        return Response(
-            content=pdf_bytes,
-            media_type="application/pdf",
-            headers={
-                "Content-Disposition": "attachment; filename=ats_friendly_resume.pdf"
-            },
-        )
-
-    except Exception as exc:
-        logger.error(f"Resume PDF generation failed: {exc}")
-        raise HTTPException(
-            status_code=500,
-            detail=f"Failed to generate resume PDF: {exc}",
-        )
-
-@router.post("/generate-resume/docx")
-async def generate_resume_docx(
-    data: dict,
-    user_id: str = Depends(get_current_user),
-):
-    from backend.services.resume_generator import generate_resume_docx
-
-    parsed_resume = data.get("parsed_resume")
-
-    if not isinstance(parsed_resume, dict) or not parsed_resume:
-        raise HTTPException(
-            status_code=422,
-            detail="Parsed resume data is missing.",
-        )
-
-    try:
-        docx_bytes = generate_resume_docx(parsed_resume)
-
-        return Response(
-            content=docx_bytes,
-            media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-            headers={
-                "Content-Disposition": "attachment; filename=ats_friendly_resume.docx"
-            },
-        )
-
-    except Exception as exc:
-        logger.error(f"Resume DOCX generation failed: {exc}")
-        raise HTTPException(
-            status_code=500,
-            detail=f"Failed to generate resume DOCX: {exc}",
-        )
-
-
-@router.post("/generate-resume/pdf")
-async def generate_resume_pdf(
-    data: dict,
-    user_id: str = Depends(get_current_user),
-):
-    from backend.services.resume_generator import generate_resume_pdf
-
-    parsed_resume = data.get("parsed_resume")
-
-    if not isinstance(parsed_resume, dict) or not parsed_resume:
-        raise HTTPException(
-            status_code=422,
-            detail="Parsed resume data is missing.",
-        )
-
-    try:
-        pdf_bytes = generate_resume_pdf(parsed_resume)
-
-        return Response(
-            content=pdf_bytes,
-            media_type="application/pdf",
-            headers={
-                "Content-Disposition": "attachment; filename=ats_friendly_resume.pdf"
-            },
-        )
-
-    except Exception as exc:
-        logger.error(f"Resume PDF generation failed: {exc}")
-        raise HTTPException(
-            status_code=500,
-            detail=f"Failed to generate resume PDF: {exc}",
-        )
-
-
-@router.post("/generate-resume/docx")
-async def generate_resume_docx(
-    data: dict,
-    user_id: str = Depends(get_current_user),
-):
-    from backend.services.resume_generator import generate_resume_docx
-
-    parsed_resume = data.get("parsed_resume")
-
-    if not isinstance(parsed_resume, dict) or not parsed_resume:
-        raise HTTPException(
-            status_code=422,
-            detail="Parsed resume data is missing.",
-        )
-
-    try:
-        docx_bytes = generate_resume_docx(parsed_resume)
-
-        return Response(
-            content=docx_bytes,
-            media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-            headers={
-                "Content-Disposition": "attachment; filename=ats_friendly_resume.docx"
-            },
-        )
-
-    except Exception as exc:
-        logger.error(f"Resume DOCX generation failed: {exc}")
-        raise HTTPException(
-            status_code=500,
-            detail=f"Failed to generate resume DOCX: {exc}",
-        )
-
-
-@router.post("/generate-resume/pdf")
-async def generate_resume_pdf(
-    data: dict,
-    user_id: str = Depends(get_current_user),
-):
-    from backend.services.resume_generator import generate_resume_pdf
-
-    parsed_resume = data.get("parsed_resume")
-
-    if not isinstance(parsed_resume, dict) or not parsed_resume:
-        raise HTTPException(
-            status_code=422,
-            detail="Parsed resume data is missing.",
-        )
-
-    try:
-        pdf_bytes = generate_resume_pdf(parsed_resume)
-
-        return Response(
-            content=pdf_bytes,
-            media_type="application/pdf",
-            headers={
-                "Content-Disposition": "attachment; filename=ats_friendly_resume.pdf"
-            },
-        )
-
-    except Exception as exc:
-        logger.error(f"Resume PDF generation failed: {exc}")
+        logger.exception("Resume PDF generation failed")
         raise HTTPException(
             status_code=500,
             detail=f"Failed to generate resume PDF: {exc}",
