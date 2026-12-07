@@ -1,4 +1,4 @@
-
+﻿
 import logging
 from typing import List
 
@@ -17,7 +17,6 @@ from backend.api.auth import get_current_user
 from backend.core.config import (
     SPACY_MODEL_PRIMARY,
     SPACY_MODEL_SECONDARY,
-    SENTENCE_TRANSFORMER_MODEL,
 )
 from backend.models.schemas import (
     AnalysisResponse,
@@ -40,7 +39,7 @@ async def analyze_resume(
 ):
     warnings: List[str] = []
 
-    # Load AI models only when resume analysis is requested
+    # Load lightweight NLP model only when resume analysis is requested
     try:
         if request.app.state.nlp is None:
             import spacy
@@ -58,21 +57,11 @@ async def analyze_resume(
 
             logger.info("spaCy model loaded successfully.")
 
-        if request.app.state.embedder is None:
-            from sentence_transformers import SentenceTransformer
-
-            logger.info(
-                f"Loading SentenceTransformer: {SENTENCE_TRANSFORMER_MODEL}"
-            )
-
-            request.app.state.embedder = SentenceTransformer(
-                SENTENCE_TRANSFORMER_MODEL
-            )
-
-            logger.info("SentenceTransformer loaded successfully.")
+        # SentenceTransformer disabled to reduce Render RAM usage.
+        request.app.state.embedder = None
 
         nlp = request.app.state.nlp
-        embedder = request.app.state.embedder
+        embedder = None
 
     except Exception as exc:
         logger.exception("AI model loading failed")

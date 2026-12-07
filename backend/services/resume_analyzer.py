@@ -1,6 +1,12 @@
+
+from __future__ import annotations
+
 import spacy
-from sentence_transformers import SentenceTransformer
-from typing import Dict, List, Optional
+from typing import Dict, List, Optional, TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from sentence_transformers import SentenceTransformer
+
 from backend.models.schemas import IssueDetail
 from backend.services.groq_parser import parse_resume, parse_job_description
 from backend.services.jd_matcher import compare_resume_with_jd
@@ -16,6 +22,7 @@ def analyze_full_resume(
 ) -> Dict:
     import logging
     logger = logging.getLogger('ats_resume_scorer')
+
     parsed_resume = parse_resume(resume_text)
     logger.info(f"Groq parsed summary: {parsed_resume.get('professional_summary', '')[:100]!r}")
     logger.info(f"Groq parsed skills count: {len(parsed_resume.get('skills', []))}")
@@ -39,6 +46,7 @@ def analyze_full_resume(
         'github':    parsed_resume.get('github'),
         'portfolio': None,
     }
+
     skill_validation = validate_skills_with_projects(
         skills=skills,
         projects=projects,
@@ -48,6 +56,7 @@ def analyze_full_resume(
 
     jd_comparison_result = None
     jd_keywords = None
+
     if job_description and job_description.strip():
         parsed_jd = parse_job_description(job_description.strip())
         jd_keywords = list(set(
@@ -55,6 +64,7 @@ def analyze_full_resume(
             parsed_jd.get('required_skills', []) +
             parsed_jd.get('preferred_skills', [])
         ))
+
         jd_comparison_result = compare_resume_with_jd(
             resume_text=resume_text,
             resume_keywords=keywords,
@@ -68,6 +78,7 @@ def analyze_full_resume(
     from backend.utils.file_utils import (
         get_default_grammar_results, get_default_location_results,
     )
+
     grammar_results  = get_default_grammar_results()
     location_results = get_default_location_results()
 
@@ -83,6 +94,7 @@ def analyze_full_resume(
         jd_keywords=jd_keywords,
         experience_months=experience_months,
     )
+
     detailed_feedback = analyze_issues(
         resume_text=resume_text,
         parsed_resume=parsed_resume,
@@ -99,47 +111,53 @@ def analyze_full_resume(
     validated_raw   = skill_validation.get('validated_skills', [])
     unvalidated_raw = skill_validation.get('unvalidated_skills', [])
     total_skills    = len(validated_raw) + len(unvalidated_raw)
-    val_pct         = round((len(validated_raw) / total_skills * 100) if total_skills > 0 else 0, 1)
+    val_pct         = round(
+        (len(validated_raw) / total_skills * 100) if total_skills > 0 else 0,
+        1
+    )
 
     skill_validation_details = {
         "validated": [
             {
-                "skill":    item['skill'],
+                "skill": item['skill'],
                 "projects": item.get('projects', []),
             }
             for item in validated_raw
         ],
-        "unvalidated":     unvalidated_raw,
-        "total":           total_skills,
+        "unvalidated": unvalidated_raw,
+        "total": total_skills,
         "validated_count": len(validated_raw),
-        "validation_pct":  val_pct,
+        "validation_pct": val_pct,
     }
 
     return {
-        "ATS_score":          scores['overall_score'],
-        "ats_score":          scores['overall_score'],
+        "ATS_score": scores['overall_score'],
+        "ats_score": scores['overall_score'],
         "component_scores": {
-            "formatting":       scores['formatting_score'],
-            "keywords":         scores['keywords_score'],
-            "content":          scores['content_score'],
+            "formatting": scores['formatting_score'],
+            "keywords": scores['keywords_score'],
+            "content": scores['content_score'],
             "skill_validation": scores['skill_validation_score'],
             "ats_compatibility": scores['ats_compatibility_score'],
         },
-        "issues_summary":    issues_summary,
+        "issues_summary": issues_summary,
         "detailed_feedback": detailed_feedback,
         "jd_match_analysis": jd_comparison_result,
-        "jd_comparison":     jd_comparison_result,
-        "skills":            skills,
-        "matched_keywords":  (
+        "jd_comparison": jd_comparison_result,
+        "skills": skills,
+        "matched_keywords": (
             jd_comparison_result['matched_keywords']
             if jd_comparison_result else list(keywords[:20])
         ),
-        "missing_keywords":  (
+        "missing_keywords": (
             jd_comparison_result['missing_keywords']
             if jd_comparison_result else []
         ),
-        "strengths": _generate_strengths(parsed_resume, skills, projects, action_verbs, skill_validation, scores),
-        "interpretation":    scores.get('overall_interpretation', ''),
+        "strengths": _generate_strengths(
+            parsed_resume, skills, projects, action_verbs,
+            skill_validation, scores
+        ),
+        "interpretation": scores.get('overall_interpretation', ''),
         "skill_validation_details": skill_validation_details,
         "experience_months": experience_months,
         "parsed_resume": parsed_resume,
@@ -171,7 +189,9 @@ def _generate_strengths(
 
     validated = skill_validation.get('validated_skills', [])
     if len(validated) >= 3:
-        strengths.append(f"{len(validated)} skills are backed by project/experience evidence")
+        strengths.append(
+            f"{len(validated)} skills are backed by project/experience evidence"
+        )
 
     if scores.get('formatting_score', 0) >= 16:
         strengths.append("Well-formatted and ATS-friendly structure")
